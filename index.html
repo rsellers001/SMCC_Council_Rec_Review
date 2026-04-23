@@ -1,10 +1,77 @@
-<!DOCTYPE html>
-<html>
+<!doctype html>
+<html lang="en">
 <head>
-  <title>SMCC Records</title>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Meeting Minutes Search</title>
+
+  <!-- sql.js runtime (needs wasm file too) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.6.2/sql-wasm.js"
+          integrity="sha512-Uyy6EkmHXgIdgkTIQuRVyIagOErg5BySRu9N6Ygk1Y2Ur+rsN/cA954vTL1vGwkMKeUEbA50+aC0pXxe3opBng=="
+          crossorigin="anonymous"
+          referrerpolicy="no-referrer"></script>
 </head>
-<body>
-  <h1>SMCC Council Records</h1>
-  <p>Your system is live.</p>
+
+<body style="font-family: system-ui; margin: 1rem;">
+  <h1>Meeting Minutes Search</h1>
+
+  <label>
+    Query:
+    <input id="q" type="search" style="width: 320px;" autocomplete="off" />
+  </label>
+  <div id="status" style="margin: 0.5rem 0; color: #555;">Loading database…</div>
+  <div id="results"></div>
+
+  <script>
+    let db = null;
+
+    async function loadDB() {
+      const SQL = await initSqlJs({
+        locateFile: file => `https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.6.2/${file}`
+      });
+
+      const buf = await (await fetch('meeting_minutes_fulltext.sqlite')).arrayBuffer();
+      db = new SQL.Database(new Uint8Array(buf));
+      document.getElementById('status').textContent = 'DB loaded. Type to search.';
+      run();
+    }
+
+    function run() {
+      const q = document.getElementById('q').value.trim();
+      if (!db) return;
+
+      // Metadata-only fallback if FTS errors
+      const outEl = document.getElementById('results');
+      try {
+        const stmt = db.prepare(`
+          SELECT DISTINCT d.doc_id, d.name, d.meeting_date, d.meeting_type, d.agency, d.docview_base
+          FROM doc_text t
+          JOIN documents d ON d.doc_id = t.doc_id
+          WHERE t.content MATCH $q
+          ORDER BY d.meeting_date DESC, d.doc_id DESC
+          LIMIT 200;
+        `);
+        stmt.bind({ $q: q === '' ? '*' : q });
+
+        const rows = [];
+        while (stmt.step()) rows.push(stmt.getAsObject());
+        stmt.free();
+
+        document.getElementById('status').textContent = `${rows.length} result(s)`;
+        outEl.innerHTML = rows.map(r => `
+          <div style="margin: 0.5rem 0;">
+            <a href="${r.docview_base}" target="_blank" rel="noopener">${r.name}</a><br/>
+            <small>${r.meeting_date} | ${r.meeting_type} | ${r.agency} | DocID ${r.doc_id}</small>
+          </div>
+        `).join('');
+      } catch (e) {
+        // FTS failed; show diagnostic
+        outEl.innerHTML = `<pre style="color:red;">FTS error: ${e.message}\n\nSolution: switch sql.js build or pivot to JSON+Fuse.js.</pre>`;
+      }
+    }
+
+    document.getElementById('q').addEventListener('input', () => run());
+    loadDB();
+  </script>
 </body>
 </html>
